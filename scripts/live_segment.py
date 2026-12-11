@@ -15,10 +15,67 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 from ultralytics import YOLO
 
 # COCO ids (pretrained yolov8n-seg): bicycle, car, motorcycle, bus, train, truck
 COCO_VEHICLE_IDS = [1, 2, 3, 5, 6, 7]
+
+FR_LABELS = {
+    "person": "piéton", "bicycle": "vélo", "car": "voiture",
+    "motorcycle": "moto", "bus": "bus", "train": "train",
+    "truck": "camion", "boat": "bateau", "airplane": "avion",
+    "traffic light": "feu tricolore", "bird": "oiseau",
+    "cat": "chat", "dog": "chien", "horse": "cheval",
+    "backpack": "sac à dos", "umbrella": "parapluie",
+    "cell phone": "téléphone", "chair": "chaise",
+}
+_PALETTE = [(0, 0, 255), (0, 255, 0), (255, 0, 0), (0, 255, 255),
+            (255, 0, 255), (255, 255, 0), (128, 0, 255), (0, 128, 255),
+            (255, 128, 0), (0, 255, 128), (128, 255, 0), (255, 0, 128)]
+
+
+def draw_overlay_fr(frame, res, names):
+    """Masks + boxes + French type labels (e.g. voiture, moto, piéton)."""
+    out = frame.copy()
+    h = frame.shape[0]
+    scale = max(0.45, min(1.4, h / 900.0))
+    thick = max(1, int(round(scale * 2)))
+    classes, confs, boxes = [], [], []
+    if res.boxes is not None and len(res.boxes):
+        classes = res.boxes.cls.cpu().numpy().astype(int).tolist()
+        confs = res.boxes.conf.cpu().numpy().tolist()
+        boxes = res.boxes.xyxy.cpu().numpy().tolist()
+    polys = []
+    if res.masks is not None and res.masks.xy is not None:
+        polys = [p for p in res.masks.xy]
+    # translucent mask fills first, then outlines and labels on top
+    blend = out.copy()
+    for i, poly in enumerate(polys):
+        if len(poly) < 3:
+            continue
+        colour = _PALETTE[(classes[i] if i < len(classes) else i) % len(_PALETTE)]
+        pts = np.asarray(poly, dtype=np.int32).reshape(-1, 1, 2)
+        cv2.fillPoly(blend, [pts], colour)
+    out = cv2.addWeighted(blend, 0.35, out, 0.65, 0)
+    for i, poly in enumerate(polys):
+        if len(poly) < 3:
+            continue
+        colour = _PALETTE[(classes[i] if i < len(classes) else i) % len(_PALETTE)]
+        pts = np.asarray(poly, dtype=np.int32).reshape(-1, 1, 2)
+        cv2.polylines(out, [pts], True, colour, thick)
+    for (x1, y1, x2, y2), cls, conf in zip(boxes, classes, confs):
+        colour = _PALETTE[cls % len(_PALETTE)]
+        x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
+        cv2.rectangle(out, (x1, y1), (x2, y2), colour, thick)
+        en = names.get(cls, str(cls)) if isinstance(names, dict) else str(cls)
+        label = f"{FR_LABELS.get(en, en)} {conf:.2f}"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+        ty = max(th + 6, y1)
+        cv2.rectangle(out, (x1, ty - th - 6), (x1 + tw + 6, ty + 2), colour, -1)
+        cv2.putText(out, label, (x1 + 3, ty - 3), cv2.FONT_HERSHEY_SIMPLEX,
+                    scale, (0, 0, 0), thick, cv2.LINE_AA)
+    return out
 
 
 def pick_model(explicit, root):
@@ -36,6 +93,7 @@ def main():
     ap.add_argument("--imgsz", type=int, default=320, help="inference size (CPU-friendly)")
     ap.add_argument("--conf", type=float, default=0.35)
     ap.add_argument("--vehicles-only", action="store_true", help="COCO vehicle classes only")
+    ap.add_argument("--labels-fr", action="store_true", help="draw masks with French type labels")
     ap.add_argument("--loop", action="store_true", help="loop video files")
     ap.add_argument("--snapshot", default=None, help="save the first annotated frame to this path")
     ap.add_argument("--save", default=None, help="also write an annotated mp4 to this path")
@@ -66,7 +124,7 @@ def main():
         t0 = time.time()
         res = model.predict(frame, imgsz=args.imgsz, conf=args.conf,
                             classes=classes, verbose=False)[0]
-        annotated = res.plot(line_width=1)
+        annotated = draw_overlay_fr(frame, res, model.names) if args.labels_fr else res.plot(line_width=1)
         fps_ema = 0.9 * fps_ema + 0.1 * (1.0 / max(time.time() - t0, 1e-6)) if fps_ema else 1.0 / max(time.time() - t0, 1e-6)
         cv2.putText(annotated, f"{fps_ema:.1f} FPS  q=quit", (12, 28),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2, cv2.LINE_AA)
