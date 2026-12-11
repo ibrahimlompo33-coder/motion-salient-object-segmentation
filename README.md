@@ -99,6 +99,19 @@ For your own footage you can also use the upstream training interfaces:
 [YOLOv8-seg](https://github.com/ultralytics/segment) with your own
 images/videos + polygon masks.
 
+## LinkedIn demo recording
+
+`scripts/record_linkedin_segmentation.py` segments heavy-traffic clips
+(Pexels, free license — busy Hanoi streets with cars, motorcycles, buses,
+trucks and pedestrians) while showing them live, and encodes a
+LinkedIn-ready MP4 (H.264, yuv420p, faststart, 1280px, >= 60 s):
+
+```bash
+python scripts/record_linkedin_segmentation.py --show --duration 75 \
+  --source data/traffic_hanoi.mp4 data/pexels_*.mp4
+# -> outputs/linkedin_traffic_segmented.mp4 (+ linkedin_traffic_segmented.json stats)
+```
+
 ## Notes
 
 - The demo clip is the public basketball video used for quick tests; any mp4
