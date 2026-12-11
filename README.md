@@ -85,16 +85,19 @@ Put your input video (mp4) in `data/`. Frames are extracted automatically
 ## Fine-tuning
 
 The SAM2 stage in this pipeline is **zero-shot**: the boxes produced by the
-fusion stage are the only supervision, so the SAM2 weights stay frozen. To
-fine-tune the model on your own video data (for example to better segment
-moving vehicles in your own clips), use one of the upstream training
-interfaces:
+fusion stage are the only supervision, so the SAM2 weights stay frozen.
 
-- [SAM2 training](https://github.com/facebookresearch/sam2) — train the video
-  predictor with your own frames and prompts.
-- [YOLOv8-seg](https://github.com/ultralytics/segment) — instance segmentation
-  fine-tuning on a custom dataset (images/videos + polygon masks), e.g. with
-  `ultralytics train`.
+To fine-tune a vehicle segmenter on real video data, this repo includes a
+ready-to-run path based on **DAVIS 2017** (real annotated videos, CC BY-NC):
+`scripts/prepare_davis_vehicles.py` builds a YOLO-seg dataset of road
+vehicles (316 train / 163 val frames after stride-3 sampling) and
+`scripts/train_yolo_seg.py` fine-tunes `yolov8n-seg.pt` on it. See
+[TRAINING.md](TRAINING.md) for download links, commands and limitations.
+
+For your own footage you can also use the upstream training interfaces:
+[SAM2 training](https://github.com/facebookresearch/sam2) or
+[YOLOv8-seg](https://github.com/ultralytics/segment) with your own
+images/videos + polygon masks.
 
 ## Notes
 
