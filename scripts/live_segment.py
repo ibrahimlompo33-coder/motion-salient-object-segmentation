@@ -35,8 +35,12 @@ _PALETTE = [(0, 0, 255), (0, 255, 0), (255, 0, 0), (0, 255, 255),
             (255, 128, 0), (0, 255, 128), (128, 255, 0), (255, 0, 128)]
 
 
-def draw_overlay_fr(frame, res, names):
-    """Masks + boxes + French type labels (e.g. voiture, moto, piéton)."""
+def draw_overlay_fr(frame, res, names, track_ids=None):
+    """Masks + boxes + French type labels (e.g. voiture, moto, piéton).
+
+    track_ids (optional): per-detection tracking ids appended to labels,
+    e.g. 'voiture #42 0.87'."""
+    
     out = frame.copy()
     h = frame.shape[0]
     scale = max(0.45, min(1.4, h / 900.0))
@@ -64,12 +68,13 @@ def draw_overlay_fr(frame, res, names):
         colour = _PALETTE[(classes[i] if i < len(classes) else i) % len(_PALETTE)]
         pts = np.asarray(poly, dtype=np.int32).reshape(-1, 1, 2)
         cv2.polylines(out, [pts], True, colour, thick)
-    for (x1, y1, x2, y2), cls, conf in zip(boxes, classes, confs):
+    for i, ((x1, y1, x2, y2), cls, conf) in enumerate(zip(boxes, classes, confs)):
         colour = _PALETTE[cls % len(_PALETTE)]
         x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
         cv2.rectangle(out, (x1, y1), (x2, y2), colour, thick)
         en = names.get(cls, str(cls)) if isinstance(names, dict) else str(cls)
-        label = f"{FR_LABELS.get(en, en)} {conf:.2f}"
+        tid = f" #{int(track_ids[i])}" if track_ids is not None and i < len(track_ids) else ""
+        label = f"{FR_LABELS.get(en, en)}{tid} {conf:.2f}"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
         ty = max(th + 6, y1)
         cv2.rectangle(out, (x1, ty - th - 6), (x1 + tw + 6, ty + 2), colour, -1)
