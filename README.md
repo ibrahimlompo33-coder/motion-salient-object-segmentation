@@ -99,6 +99,31 @@ For your own footage you can also use the upstream training interfaces:
 [YOLOv8-seg](https://github.com/ultralytics/segment) with your own
 images/videos + polygon masks.
 
+## Performance presets (measured on this CPU laptop)
+
+Benchmarked with `scripts/benchmark_segmentation.py` on 12 real traffic
+frames (imgsz 640, conf 0.30, training running in parallel):
+
+| Config | Latency | Dets/frame |
+| --- | --- | --- |
+| yolov8n-seg @640 (fast) | 337 ms | 9.1 |
+| **yolo11s-seg @640 (high accuracy)** | **684 ms** | **10.9** |
+| yolov8s-seg @640 (max recall) | 1335 ms | 12.2 |
+| yolov8n-seg @416 (real-time-ish) | 178 ms | 6.2 |
+
+ONNX (1057 ms) and OpenVINO (1799 ms) exports of yolo11s-seg measured
+*slower* than PyTorch on this machine, so the PyTorch weights are the
+recommended high-performance configuration:
+
+```bash
+# high accuracy (traffic types: car/motorcycle/bus/truck/person/bicycle)
+python scripts/live_segment.py --source data/traffic.mp4 --loop --labels-fr \
+  --model yolo11s-seg.pt --imgsz 640 --conf 0.30
+# fast mode
+python scripts/live_segment.py --source data/traffic.mp4 --loop --labels-fr \
+  --model yolov8n-seg.pt --imgsz 416 --conf 0.30
+```
+
 ## LinkedIn demo recording
 
 `scripts/record_linkedin_segmentation.py` segments heavy-traffic clips
