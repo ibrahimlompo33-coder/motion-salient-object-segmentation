@@ -1,0 +1,8 @@
+torch
+torchvision
+ultralytics
+opencv-python
+numpy
+matplotlib
+pillow
+# SAM2 is installed from source, see download_sam2.sh

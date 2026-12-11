@@ -1,0 +1,198 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=0.9in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{subcaption}
+\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+
+\title{\vspace{-1.3cm}\textbf{Motion-Salient Object Segmentation in Videos}}
+\author{Vedant Tiwari (221184)}
+\date{Image Processing Course Project}
+
+\begin{document}
+\maketitle
+\vspace{-0.5cm}
+
+\section{Introduction}
+The task is to segment the objects in a video that are actually moving, and to
+track those segments through time. A generic object detector does not solve this
+on its own: it fires on every recognisable object, moving or not, so on a
+basketball clip it would return the players, the hoop, markings on the wall, and
+anything else it was trained on. What we want is only the players in motion.
+
+This project builds a pipeline that separates the moving objects from the static
+ones and then hands the moving ones to a segmentation model. It combines three
+ideas that each cover a weakness of the others: an object detector for semantic
+boxes, background subtraction for a motion cue, and a promptable video
+segmentation model for the final pixel masks. None of the models are trained or
+fine-tuned here; the whole system is assembled from pretrained components and a
+small amount of logic that decides what to segment.
+
+\section{Pipeline}
+The pipeline runs in four stages.
+
+\begin{enumerate}\setlength\itemsep{1pt}
+\item \textbf{Detection.} Every frame is passed through YOLOv8 to get object
+boxes with a class label and a confidence score. Detections below a confidence
+of 0.5 are dropped.
+\item \textbf{Motion gate.} A MOG2 background-subtraction model produces a
+foreground mask per frame. A detection is kept only if a sufficient fraction of
+its box overlaps the foreground, which removes objects that are recognised but
+not moving.
+\item \textbf{Temporal consistency.} The surviving boxes are linked across frames
+by class and overlap. A box is promoted to a segmentation prompt only after the
+same object has persisted for a few consecutive frames, which discards the
+single-frame detector flickers that would otherwise become false prompts.
+\item \textbf{Segmentation.} Each stable box is used as a prompt for SAM2, which
+turns it into a mask on the prompt frame and propagates that mask forward through
+the clip.
+\end{enumerate}
+
+\section{Method}
+
+\subsection{Frame extraction}
+The source video is resampled to a fixed 30 frames per second and downscaled by a
+factor of 0.3, then written as numbered JPEG frames. The fixed naming is what the
+SAM2 video predictor expects, and the downscaling keeps the memory footprint of
+the video predictor manageable on a single machine. The basketball demo clip
+yields 239 frames at a resolution of $576\times324$.
+
+\subsection{Detection with YOLOv8}
+YOLOv8 (nano) provides the semantic layer. For each frame it returns a set of
+boxes with class labels; only the box coordinates and class survive into the next
+stage, so the rest of the pipeline is independent of the detector. The nano model
+is deliberate: the goal is to test the fusion logic, not to chase detector
+accuracy, and the nano model already recognises the players reliably.
+
+\subsection{Motion gating with MOG2}
+Background subtraction supplies the motion cue that a detector lacks. A MOG2
+adaptive Gaussian-mixture model (history 500, variance threshold 100, shadow
+detection on) is updated frame by frame and returns a foreground mask. Shadow
+pixels, which MOG2 marks separately, are discarded, and a morphological opening
+removes speckle. For each detection we compute the fraction of its box that is
+foreground,
+\[
+m(b) = \frac{1}{|b|}\sum_{p \in b}\mathbf{1}[\,\text{fg}(p)\,],
+\]
+and keep the detection only if $m(b) \ge 0.15$. A player running across the court
+has a high foreground fraction; a person standing still fades into the learned
+background and is dropped.
+
+\subsection{Temporal consistency}
+Per-frame gating still lets through the occasional spurious box, because a
+detector can flicker for a single frame and a moving shadow can briefly look like
+foreground. A light tracker fixes this. Gated boxes are linked to existing tracks
+by class and an intersection-over-union of at least 0.3; unmatched boxes start new
+tracks, and tracks not seen in the current frame are dropped. A track is reported
+as a prompt only once it has survived at least three consecutive frames. This
+persistence requirement is what turns a noisy per-frame signal into stable prompts.
+
+\subsection{Segmentation with SAM2}
+The stable boxes are handed to the SAM2 video predictor as box prompts. SAM2 is
+used zero-shot: it is never trained here, and the boxes are its only supervision.
+For each prompt frame the predictor converts the boxes into masks and then
+propagates them forward for a fixed horizon of frames, so a single prompt covers a
+short segment of the clip. The masks are overlaid on the frames with a stable
+colour per object and written back out as a video.
+
+\section{Implementation}
+The system is written in Python as a set of small modules (frame extraction,
+detection, motion, fusion, segmentation, rendering) driven by a single pipeline
+runner, with every threshold collected in one configuration file. Table~\ref{tab:params}
+lists the settings used for the reported run.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Stage & Setting & Value \\
+\midrule
+Frames & target FPS / scale & 30 / 0.3 \\
+YOLOv8 & model / confidence & nano / 0.5 \\
+MOG2 & history / var.\ threshold / shadows & 500 / 100 / on \\
+Motion gate & min foreground fraction & 0.15 \\
+Temporal & persistence / link IoU & 3 frames / 0.3 \\
+SAM2 & propagation horizon & 30 frames \\
+\bottomrule
+\end{tabular}
+\caption{Pipeline settings.}
+\label{tab:params}
+\end{table}
+
+\section{Results}
+On the 239-frame basketball clip the pipeline produces stable, motion-salient
+prompts on 134 frames, with one to two boxes per frame, which matches the number
+of players actually in motion. Figure~\ref{fig:gate} shows the effect of the
+motion gate on a representative frame: YOLOv8 detects both players, but only the
+one who is moving passes the gate, while the near-static player is dropped.
+The foreground mask that drives this decision is shown alongside.
+
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.32\textwidth}
+\includegraphics[width=\linewidth]{figs/a_all_detections.jpg}
+\caption{All YOLOv8 detections}
+\end{subfigure}\hfill
+\begin{subfigure}{0.32\textwidth}
+\includegraphics[width=\linewidth]{figs/b_motion_mask.jpg}
+\caption{MOG2 foreground mask}
+\end{subfigure}\hfill
+\begin{subfigure}{0.32\textwidth}
+\includegraphics[width=\linewidth]{figs/c_motion_salient.jpg}
+\caption{Motion-salient box}
+\end{subfigure}
+\caption{The motion gate keeps the moving player and drops the static one. Two
+detections in (a) become one motion-salient box in (c), decided by the mask in (b).}
+\label{fig:gate}
+\end{figure}
+
+Figure~\ref{fig:seg} shows the segmentation output. The box from the fusion stage
+is turned into a mask by SAM2 on the prompt frame and propagated forward: the
+moving player stays cleanly segmented as they jump and shoot, while the static
+player is never segmented because they were never prompted. Across the propagated
+segment the mask area stays close to constant (about ten thousand pixels), which
+indicates the track does not drift or leak into the background.
+
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.32\textwidth}
+\includegraphics[width=\linewidth]{figs/seg_0.jpg}
+\caption{prompt frame}
+\end{subfigure}\hfill
+\begin{subfigure}{0.32\textwidth}
+\includegraphics[width=\linewidth]{figs/seg_15.jpg}
+\caption{+15 frames}
+\end{subfigure}\hfill
+\begin{subfigure}{0.32\textwidth}
+\includegraphics[width=\linewidth]{figs/seg_29.jpg}
+\caption{+29 frames}
+\end{subfigure}
+\caption{SAM2 mask for the motion-salient player, propagated forward from a single
+box prompt. The static player is correctly left unsegmented.}
+\label{fig:seg}
+\end{figure}
+
+The temporal filter matters most on frames where the background model briefly
+reacts to a shadow or a reflection on the court floor. Without it, a handful of
+frames pick up a spurious box near the moving player; requiring three frames of
+persistence removes these without losing the real players, since a genuine player
+is tracked continuously for far longer than three frames.
+
+\section{Limitations and conclusion}
+The pipeline assumes a mostly static camera, which is what makes background
+subtraction a useful motion cue; a moving camera would need optical-flow based
+motion estimation instead. The motion gate also treats a player who pauses
+briefly as non-salient until they move again, which is acceptable for this task
+but would need smoothing for applications that must never drop an object. Within
+those assumptions the system does what it set out to do: it isolates the moving
+objects, keeps only the ones that persist, and returns clean per-frame masks for
+them by combining a detector, a background model, and a promptable video
+segmentation model, none of which is trained for the task.
+
+\end{document}
